@@ -1,0 +1,184 @@
+-- Loop Goto Player List
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local LocalPlayer = Players.LocalPlayer
+
+-- Remove old instance if re-executed
+local guiParent = (gethui and gethui()) or game:GetService("CoreGui")
+pcall(function()
+	local old = guiParent:FindFirstChild("LoopGotoGui")
+	if old then old:Destroy() end
+end)
+
+local target = nil          -- currently looped player
+local loopConn = nil
+local buttons = {}          -- [Player] = TextButton
+
+-- GUI
+local gui = Instance.new("ScreenGui")
+gui.Name = "LoopGotoGui"
+gui.ResetOnSpawn = false
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+local ok = pcall(function() gui.Parent = guiParent end)
+if not ok then gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+
+local main = Instance.new("Frame")
+main.Size = UDim2.new(0, 220, 0, 300)
+main.Position = UDim2.new(0.5, -110, 0.5, -150)
+main.BackgroundColor3 = Color3.fromRGB(30, 30, 35)
+main.BorderSizePixel = 0
+main.Parent = gui
+Instance.new("UICorner", main).CornerRadius = UDim.new(0, 8)
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, 0, 0, 32)
+title.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+title.BorderSizePixel = 0
+title.Text = "Loop Goto"
+title.TextColor3 = Color3.new(1, 1, 1)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 16
+title.Parent = main
+Instance.new("UICorner", title).CornerRadius = UDim.new(0, 8)
+
+local status = Instance.new("TextLabel")
+status.Size = UDim2.new(1, -10, 0, 20)
+status.Position = UDim2.new(0, 5, 0, 36)
+status.BackgroundTransparency = 1
+status.Text = "Target: none"
+status.TextColor3 = Color3.fromRGB(180, 180, 190)
+status.Font = Enum.Font.Gotham
+status.TextSize = 13
+status.TextXAlignment = Enum.TextXAlignment.Left
+status.Parent = main
+
+local list = Instance.new("ScrollingFrame")
+list.Size = UDim2.new(1, -10, 1, -65)
+list.Position = UDim2.new(0, 5, 0, 60)
+list.BackgroundTransparency = 1
+list.BorderSizePixel = 0
+list.ScrollBarThickness = 4
+list.CanvasSize = UDim2.new(0, 0, 0, 0)
+list.AutomaticCanvasSize = Enum.AutomaticSize.Y
+list.Parent = main
+
+local layout = Instance.new("UIListLayout")
+layout.Padding = UDim.new(0, 4)
+layout.SortOrder = Enum.SortOrder.Name
+layout.Parent = list
+
+-- Dragging (mouse + touch)
+do
+	local dragging, dragStart, startPos
+	title.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = main.Position
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+				end
+			end)
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+			or input.UserInputType == Enum.UserInputType.Touch) then
+			local delta = input.Position - dragStart
+			main.Position = UDim2.new(
+				startPos.X.Scale, startPos.X.Offset + delta.X,
+				startPos.Y.Scale, startPos.Y.Offset + delta.Y
+			)
+		end
+	end)
+end
+
+-- Loop logic
+local function refreshColors()
+	for plr, btn in pairs(buttons) do
+		if plr == target then
+			btn.BackgroundColor3 = Color3.fromRGB(40, 140, 70)
+		else
+			btn.BackgroundColor3 = Color3.fromRGB(55, 55, 65)
+		end
+	end
+	status.Text = target and ("Target: " .. target.Name) or "Target: none"
+end
+
+local function stopLoop()
+	if loopConn then
+		loopConn:Disconnect()
+		loopConn = nil
+	end
+	target = nil
+	refreshColors()
+end
+
+local function startLoop(plr)
+	if loopConn then
+		loopConn:Disconnect()
+		loopConn = nil
+	end
+	target = plr
+	refreshColors()
+
+	loopConn = RunService.Heartbeat:Connect(function()
+		if not target or not target.Parent then
+			stopLoop()
+			return
+		end
+		local myChar = LocalPlayer.Character
+		local theirChar = target.Character
+		local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+		local theirRoot = theirChar and theirChar:FindFirstChild("HumanoidRootPart")
+		if myRoot and theirRoot then
+			myRoot.CFrame = theirRoot.CFrame * CFrame.new(0, 0, 3)
+		end
+	end)
+end
+
+-- Player list
+local function addPlayer(plr)
+	if plr == LocalPlayer or buttons[plr] then return end
+
+	local btn = Instance.new("TextButton")
+	btn.Name = plr.Name
+	btn.Size = UDim2.new(1, -6, 0, 30)
+	btn.BackgroundColor3 = Color3.fromRGB(55, 55, 65)
+	btn.BorderSizePixel = 0
+	btn.Text = plr.DisplayName .. " (@" .. plr.Name .. ")"
+	btn.TextColor3 = Color3.new(1, 1, 1)
+	btn.Font = Enum.Font.Gotham
+	btn.TextSize = 13
+	btn.TextTruncate = Enum.TextTruncate.AtEnd
+	btn.AutoButtonColor = true
+	btn.Parent = list
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+
+	btn.MouseButton1Click:Connect(function()
+		if target == plr then
+			stopLoop()      -- toggle off
+		else
+			startLoop(plr)  -- toggle on (switches if another was active)
+		end
+	end)
+
+	buttons[plr] = btn
+	refreshColors()
+end
+
+local function removePlayer(plr)
+	if target == plr then stopLoop() end
+	if buttons[plr] then
+		buttons[plr]:Destroy()
+		buttons[plr] = nil
+	end
+end
+
+for _, plr in ipairs(Players:GetPlayers()) do addPlayer(plr) end
+Players.PlayerAdded:Connect(addPlayer)
+Players.PlayerRemoving:Connect(removePlayer)
