@@ -1,78 +1,212 @@
--- Loop Goto Player List
+-- Loop Goto | modern UI
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
 
 local LocalPlayer = Players.LocalPlayer
 
--- Remove old instance if re-executed
+-- Clean up previous instance if re-executed
+if getgenv and getgenv().LoopGotoCleanup then
+	pcall(getgenv().LoopGotoCleanup)
+end
 local guiParent = (gethui and gethui()) or game:GetService("CoreGui")
 pcall(function()
 	local old = guiParent:FindFirstChild("LoopGotoGui")
 	if old then old:Destroy() end
 end)
 
-local target = nil          -- currently looped player
+-- Theme
+local BG        = Color3.fromRGB(14, 14, 22)
+local ROW       = Color3.fromRGB(24, 24, 38)
+local ROW_HOVER = Color3.fromRGB(32, 32, 50)
+local ROW_ON    = Color3.fromRGB(22, 40, 44)
+local TRACK_OFF = Color3.fromRGB(48, 48, 70)
+local ACC1      = Color3.fromRGB(139, 92, 255)   -- purple
+local ACC2      = Color3.fromRGB(56, 189, 248)   -- cyan
+local GREEN     = Color3.fromRGB(52, 211, 153)
+local MUTED     = Color3.fromRGB(130, 130, 158)
+
+local TI = TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+local function tween(obj, props, info)
+	TweenService:Create(obj, info or TI, props):Play()
+end
+
+local function make(class, props, parent)
+	local o = Instance.new(class)
+	for k, v in pairs(props) do o[k] = v end
+	o.Parent = parent
+	return o
+end
+
+local function round(obj, r)
+	return make("UICorner", {CornerRadius = UDim.new(0, r)}, obj)
+end
+
+-- State
+local target = nil
 local loopConn = nil
-local buttons = {}          -- [Player] = TextButton
+local rows = {}
+local conns = {}
+local minimized = false
+local FULL_SIZE = UDim2.new(0, 260, 0, 350)
+local MINI_SIZE = UDim2.new(0, 260, 0, 40)
 
--- GUI
-local gui = Instance.new("ScreenGui")
-gui.Name = "LoopGotoGui"
-gui.ResetOnSpawn = false
-gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-local ok = pcall(function() gui.Parent = guiParent end)
-if not ok then gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+-- Root GUI
+local gui = make("ScreenGui", {
+	Name = "LoopGotoGui",
+	ResetOnSpawn = false,
+	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+}, nil)
+if not pcall(function() gui.Parent = guiParent end) then
+	gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+end
 
-local main = Instance.new("Frame")
-main.Size = UDim2.new(0, 220, 0, 300)
-main.Position = UDim2.new(0.5, -110, 0.5, -150)
-main.BackgroundColor3 = Color3.fromRGB(30, 30, 35)
-main.BorderSizePixel = 0
-main.Parent = gui
-Instance.new("UICorner", main).CornerRadius = UDim.new(0, 8)
+local main = make("Frame", {
+	Size = UDim2.new(0, 260, 0, 0),
+	Position = UDim2.new(0.5, -130, 0.5, -175),
+	BackgroundColor3 = BG,
+	BackgroundTransparency = 0.05,
+	BorderSizePixel = 0,
+	ClipsDescendants = true,
+}, gui)
+round(main, 16)
 
-local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, 0, 0, 32)
-title.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
-title.BorderSizePixel = 0
-title.Text = "Loop Goto"
-title.TextColor3 = Color3.new(1, 1, 1)
-title.Font = Enum.Font.GothamBold
-title.TextSize = 16
-title.Parent = main
-Instance.new("UICorner", title).CornerRadius = UDim.new(0, 8)
+make("UIGradient", {
+	Color = ColorSequence.new(Color3.fromRGB(26, 20, 46), Color3.fromRGB(10, 12, 22)),
+	Rotation = 90,
+}, main)
 
-local status = Instance.new("TextLabel")
-status.Size = UDim2.new(1, -10, 0, 20)
-status.Position = UDim2.new(0, 5, 0, 36)
-status.BackgroundTransparency = 1
-status.Text = "Target: none"
-status.TextColor3 = Color3.fromRGB(180, 180, 190)
-status.Font = Enum.Font.Gotham
-status.TextSize = 13
-status.TextXAlignment = Enum.TextXAlignment.Left
-status.Parent = main
+-- Animated gradient border
+local stroke = make("UIStroke", {
+	Thickness = 2,
+	Color = Color3.new(1, 1, 1),
+	ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+}, main)
+local strokeGrad = make("UIGradient", {
+	Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, ACC1),
+		ColorSequenceKeypoint.new(0.5, ACC2),
+		ColorSequenceKeypoint.new(1, ACC1),
+	}),
+}, stroke)
+table.insert(conns, RunService.RenderStepped:Connect(function(dt)
+	strokeGrad.Rotation = (strokeGrad.Rotation + dt * 70) % 360
+end))
 
-local list = Instance.new("ScrollingFrame")
-list.Size = UDim2.new(1, -10, 1, -65)
-list.Position = UDim2.new(0, 5, 0, 60)
-list.BackgroundTransparency = 1
-list.BorderSizePixel = 0
-list.ScrollBarThickness = 4
-list.CanvasSize = UDim2.new(0, 0, 0, 0)
-list.AutomaticCanvasSize = Enum.AutomaticSize.Y
-list.Parent = main
+-- Header
+local header = make("Frame", {
+	Size = UDim2.new(1, 0, 0, 40),
+	BackgroundTransparency = 1,
+}, main)
 
-local layout = Instance.new("UIListLayout")
-layout.Padding = UDim.new(0, 4)
-layout.SortOrder = Enum.SortOrder.Name
-layout.Parent = list
+local dot = make("Frame", {
+	Size = UDim2.new(0, 8, 0, 8),
+	Position = UDim2.new(0, 14, 0.5, -4),
+	BackgroundColor3 = ACC2,
+	BorderSizePixel = 0,
+}, header)
+round(dot, 4)
+TweenService:Create(dot, TweenInfo.new(0.9, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+	{BackgroundTransparency = 0.7}):Play()
+
+local title = make("TextLabel", {
+	Size = UDim2.new(1, -110, 1, 0),
+	Position = UDim2.new(0, 30, 0, 0),
+	BackgroundTransparency = 1,
+	Text = "LOOP GOTO",
+	TextColor3 = Color3.new(1, 1, 1),
+	Font = Enum.Font.GothamBlack,
+	TextSize = 16,
+	TextXAlignment = Enum.TextXAlignment.Left,
+}, header)
+make("UIGradient", {
+	Color = ColorSequence.new(ACC1, ACC2),
+}, title)
+
+local function headerButton(text, xOffset)
+	local b = make("TextButton", {
+		Size = UDim2.new(0, 26, 0, 26),
+		Position = UDim2.new(1, xOffset, 0.5, -13),
+		BackgroundColor3 = Color3.fromRGB(32, 32, 50),
+		BorderSizePixel = 0,
+		Text = text,
+		TextColor3 = Color3.new(1, 1, 1),
+		Font = Enum.Font.GothamBold,
+		TextSize = 16,
+		AutoButtonColor = false,
+	}, header)
+	round(b, 8)
+	b.MouseEnter:Connect(function() tween(b, {BackgroundColor3 = Color3.fromRGB(52, 52, 78)}) end)
+	b.MouseLeave:Connect(function() tween(b, {BackgroundColor3 = Color3.fromRGB(32, 32, 50)}) end)
+	return b
+end
+
+local closeBtn = headerButton("×", -34)
+local minBtn = headerButton("–", -66)
+
+-- Content
+local content = make("Frame", {
+	Size = UDim2.new(1, 0, 1, -40),
+	Position = UDim2.new(0, 0, 0, 40),
+	BackgroundTransparency = 1,
+}, main)
+
+local search = make("TextBox", {
+	Size = UDim2.new(1, -20, 0, 30),
+	Position = UDim2.new(0, 10, 0, 4),
+	BackgroundColor3 = ROW,
+	BorderSizePixel = 0,
+	Text = "",
+	PlaceholderText = "Search players...",
+	PlaceholderColor3 = MUTED,
+	TextColor3 = Color3.new(1, 1, 1),
+	Font = Enum.Font.Gotham,
+	TextSize = 13,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	ClearTextOnFocus = false,
+}, content)
+round(search, 10)
+make("UIPadding", {PaddingLeft = UDim.new(0, 10)}, search)
+local searchStroke = make("UIStroke", {
+	Color = ACC1, Thickness = 1.2, Transparency = 1,
+	ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+}, search)
+search.Focused:Connect(function() tween(searchStroke, {Transparency = 0.2}) end)
+search.FocusLost:Connect(function() tween(searchStroke, {Transparency = 1}) end)
+
+local list = make("ScrollingFrame", {
+	Size = UDim2.new(1, -20, 1, -76),
+	Position = UDim2.new(0, 10, 0, 42),
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	ScrollBarThickness = 3,
+	ScrollBarImageColor3 = ACC1,
+	CanvasSize = UDim2.new(0, 0, 0, 0),
+	AutomaticCanvasSize = Enum.AutomaticSize.Y,
+}, content)
+make("UIListLayout", {
+	Padding = UDim.new(0, 6),
+	SortOrder = Enum.SortOrder.Name,
+}, list)
+make("UIPadding", {PaddingRight = UDim.new(0, 6), PaddingTop = UDim.new(0, 2)}, list)
+
+local status = make("TextLabel", {
+	Size = UDim2.new(1, -20, 0, 24),
+	Position = UDim2.new(0, 10, 1, -28),
+	BackgroundTransparency = 1,
+	Text = "○ Idle - pick a player",
+	TextColor3 = MUTED,
+	Font = Enum.Font.GothamMedium,
+	TextSize = 12,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextTruncate = Enum.TextTruncate.AtEnd,
+}, content)
 
 -- Dragging (mouse + touch)
 do
 	local dragging, dragStart, startPos
-	title.InputBegan:Connect(function(input)
+	header.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1
 			or input.UserInputType == Enum.UserInputType.Touch then
 			dragging = true
@@ -85,37 +219,44 @@ do
 			end)
 		end
 	end)
-	UserInputService.InputChanged:Connect(function(input)
+	table.insert(conns, UserInputService.InputChanged:Connect(function(input)
 		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
 			or input.UserInputType == Enum.UserInputType.Touch) then
-			local delta = input.Position - dragStart
+			local d = input.Position - dragStart
 			main.Position = UDim2.new(
-				startPos.X.Scale, startPos.X.Offset + delta.X,
-				startPos.Y.Scale, startPos.Y.Offset + delta.Y
+				startPos.X.Scale, startPos.X.Offset + d.X,
+				startPos.Y.Scale, startPos.Y.Offset + d.Y
 			)
 		end
-	end)
+	end))
+end
+
+-- Visual refresh
+local function refresh()
+	for plr, r in pairs(rows) do
+		local on = (plr == target)
+		tween(r.row, {BackgroundColor3 = on and ROW_ON or ROW})
+		tween(r.stroke, {Transparency = on and 0.1 or 1})
+		tween(r.track, {BackgroundColor3 = on and GREEN or TRACK_OFF})
+		tween(r.knob, {Position = on and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)})
+	end
+	if target then
+		status.Text = "● Looping → " .. target.Name
+		status.TextColor3 = GREEN
+	else
+		status.Text = "○ Idle - pick a player"
+		status.TextColor3 = MUTED
+	end
 end
 
 -- Loop logic
-local function refreshColors()
-	for plr, btn in pairs(buttons) do
-		if plr == target then
-			btn.BackgroundColor3 = Color3.fromRGB(40, 140, 70)
-		else
-			btn.BackgroundColor3 = Color3.fromRGB(55, 55, 65)
-		end
-	end
-	status.Text = target and ("Target: " .. target.Name) or "Target: none"
-end
-
 local function stopLoop()
 	if loopConn then
 		loopConn:Disconnect()
 		loopConn = nil
 	end
 	target = nil
-	refreshColors()
+	refresh()
 end
 
 local function startLoop(plr)
@@ -124,61 +265,158 @@ local function startLoop(plr)
 		loopConn = nil
 	end
 	target = plr
-	refreshColors()
-
+	refresh()
 	loopConn = RunService.Heartbeat:Connect(function()
 		if not target or not target.Parent then
 			stopLoop()
 			return
 		end
-		local myChar = LocalPlayer.Character
-		local theirChar = target.Character
-		local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
-		local theirRoot = theirChar and theirChar:FindFirstChild("HumanoidRootPart")
+		local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+		local theirRoot = target.Character and target.Character:FindFirstChild("HumanoidRootPart")
 		if myRoot and theirRoot then
 			myRoot.CFrame = theirRoot.CFrame * CFrame.new(0, 0, 3)
 		end
 	end)
 end
 
--- Player list
+-- Player rows
 local function addPlayer(plr)
-	if plr == LocalPlayer or buttons[plr] then return end
+	if plr == LocalPlayer or rows[plr] then return end
 
-	local btn = Instance.new("TextButton")
-	btn.Name = plr.Name
-	btn.Size = UDim2.new(1, -6, 0, 30)
-	btn.BackgroundColor3 = Color3.fromRGB(55, 55, 65)
-	btn.BorderSizePixel = 0
-	btn.Text = plr.DisplayName .. " (@" .. plr.Name .. ")"
-	btn.TextColor3 = Color3.new(1, 1, 1)
-	btn.Font = Enum.Font.Gotham
-	btn.TextSize = 13
-	btn.TextTruncate = Enum.TextTruncate.AtEnd
-	btn.AutoButtonColor = true
-	btn.Parent = list
-	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+	local row = make("TextButton", {
+		Name = plr.Name,
+		Size = UDim2.new(1, 0, 0, 46),
+		BackgroundColor3 = ROW,
+		BorderSizePixel = 0,
+		Text = "",
+		AutoButtonColor = false,
+	}, list)
+	round(row, 12)
+	local rowStroke = make("UIStroke", {
+		Color = GREEN, Thickness = 1.5, Transparency = 1,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+	}, row)
 
-	btn.MouseButton1Click:Connect(function()
+	local avatar = make("ImageLabel", {
+		Size = UDim2.new(0, 34, 0, 34),
+		Position = UDim2.new(0, 6, 0.5, -17),
+		BackgroundColor3 = Color3.fromRGB(40, 40, 60),
+		BorderSizePixel = 0,
+		Image = "",
+	}, row)
+	round(avatar, 17)
+	task.spawn(function()
+		local ok, img = pcall(function()
+			return Players:GetUserThumbnailAsync(plr.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size48x48)
+		end)
+		if ok and avatar.Parent then avatar.Image = img end
+	end)
+
+	make("TextLabel", {
+		Size = UDim2.new(1, -108, 0, 16),
+		Position = UDim2.new(0, 48, 0, 7),
+		BackgroundTransparency = 1,
+		Text = plr.DisplayName,
+		TextColor3 = Color3.new(1, 1, 1),
+		Font = Enum.Font.GothamBold,
+		TextSize = 13,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+	}, row)
+	make("TextLabel", {
+		Size = UDim2.new(1, -108, 0, 14),
+		Position = UDim2.new(0, 48, 0, 24),
+		BackgroundTransparency = 1,
+		Text = "@" .. plr.Name,
+		TextColor3 = MUTED,
+		Font = Enum.Font.Gotham,
+		TextSize = 11,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+	}, row)
+
+	local track = make("Frame", {
+		Size = UDim2.new(0, 38, 0, 20),
+		Position = UDim2.new(1, -46, 0.5, -10),
+		BackgroundColor3 = TRACK_OFF,
+		BorderSizePixel = 0,
+	}, row)
+	round(track, 10)
+	local knob = make("Frame", {
+		Size = UDim2.new(0, 14, 0, 14),
+		Position = UDim2.new(0, 3, 0.5, -7),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BorderSizePixel = 0,
+	}, track)
+	round(knob, 7)
+
+	row.MouseEnter:Connect(function()
+		if target ~= plr then tween(row, {BackgroundColor3 = ROW_HOVER}) end
+	end)
+	row.MouseLeave:Connect(function()
+		if target ~= plr then tween(row, {BackgroundColor3 = ROW}) end
+	end)
+	row.MouseButton1Click:Connect(function()
 		if target == plr then
-			stopLoop()      -- toggle off
+			stopLoop()
 		else
-			startLoop(plr)  -- toggle on (switches if another was active)
+			startLoop(plr)
 		end
 	end)
 
-	buttons[plr] = btn
-	refreshColors()
+	rows[plr] = {row = row, stroke = rowStroke, track = track, knob = knob}
+	refresh()
 end
 
 local function removePlayer(plr)
 	if target == plr then stopLoop() end
-	if buttons[plr] then
-		buttons[plr]:Destroy()
-		buttons[plr] = nil
+	if rows[plr] then
+		rows[plr].row:Destroy()
+		rows[plr] = nil
 	end
 end
 
+-- Search filter
+search:GetPropertyChangedSignal("Text"):Connect(function()
+	local q = string.lower(search.Text)
+	for plr, r in pairs(rows) do
+		r.row.Visible = (q == "")
+			or string.find(string.lower(plr.Name), q, 1, true) ~= nil
+			or string.find(string.lower(plr.DisplayName), q, 1, true) ~= nil
+	end
+end)
+
+-- Minimize / close
+minBtn.MouseButton1Click:Connect(function()
+	minimized = not minimized
+	minBtn.Text = minimized and "+" or "–"
+	if minimized then
+		tween(main, {Size = MINI_SIZE})
+		task.delay(0.25, function()
+			if minimized then content.Visible = false end
+		end)
+	else
+		content.Visible = true
+		tween(main, {Size = FULL_SIZE})
+	end
+end)
+
+local function cleanup()
+	if loopConn then loopConn:Disconnect() loopConn = nil end
+	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+	conns = {}
+	if gui then gui:Destroy() end
+end
+if getgenv then getgenv().LoopGotoCleanup = cleanup end
+
+closeBtn.MouseButton1Click:Connect(function()
+	tween(main, {Size = UDim2.new(0, 260, 0, 0)})
+	task.delay(0.25, cleanup)
+end)
+
+-- Init
 for _, plr in ipairs(Players:GetPlayers()) do addPlayer(plr) end
-Players.PlayerAdded:Connect(addPlayer)
-Players.PlayerRemoving:Connect(removePlayer)
+table.insert(conns, Players.PlayerAdded:Connect(addPlayer))
+table.insert(conns, Players.PlayerRemoving:Connect(removePlayer))
+
+tween(main, {Size = FULL_SIZE}, TweenInfo.new(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out))
